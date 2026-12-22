@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Buzzer Survie</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:#10131b;color:#f5f6fa}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:18px}
+main{width:min(560px,100%);background:#1a2030;border:1px solid #30394e;border-radius:22px;padding:24px;box-shadow:0 18px 60px #0006}
+h1{margin:0 0 6px;font-size:30px}p{color:#aeb8cc;line-height:1.45}.muted{color:#9ba7bd;font-size:14px}
+.panel{background:#111725;border:1px solid #30394e;padding:16px;border-radius:16px;margin:14px 0}
+input{width:100%;padding:14px;border-radius:11px;border:1px solid #46516a;background:#0d1320;color:white;font-size:17px;margin:6px 0 12px}
+button{border:0;border-radius:13px;padding:15px 18px;font-size:17px;font-weight:750;cursor:pointer;background:#6578ff;color:white;width:100%;margin:6px 0}
+button:disabled{opacity:.35;cursor:not-allowed}.red{background:#ed425b}.green{background:#18a878}.secondary{background:#35415b}
+.hidden{display:none}.code{font-size:34px;font-weight:850;letter-spacing:5px;text-align:center}.timer{font-size:56px;font-weight:850;text-align:center;font-variant-numeric:tabular-nums}.players{display:grid;gap:8px}.player{display:flex;justify-content:space-between;padding:10px 12px;border-radius:10px;background:#202a3d}.dead{opacity:.4;text-decoration:line-through}.status{text-align:center;font-weight:700;padding:10px;color:#cbd3ff}
+#buzzButton{height:180px;border-radius:50%;width:180px;display:block;margin:22px auto;background:linear-gradient(145deg,#ff6477,#c91f43);font-size:29px;box-shadow:0 9px 0 #801b35,0 16px 35px #0007}
+#buzzButton:disabled{filter:grayscale(1);box-shadow:none}
+</style>
+</head>
+<body><main>
+<h1>⏱️ Buzzer Survie</h1><p>Le chrono est secret : seul le maître du jeu peut le voir.</p>
+
+<section id="home">
+<div class="panel"><h2>Créer une partie</h2><label>Ton nom (maître du jeu)</label><input id="hostName" value="Maître du jeu"><label>Temps limite en secondes</label><input id="limit" type="number" min="1" max="300" value="8"><button id="create">Créer la partie</button></div>
+<div class="panel"><h2>Rejoindre une partie</h2><input id="roomCode" placeholder="CODE DE PARTIE" maxlength="6"><input id="playerName" placeholder="Ton prénom"><button class="secondary" id="join">Rejoindre</button></div>
+<div id="homeError" class="status"></div>
+</section>
+
+<section id="host" class="hidden">
+<div class="muted">CODE À PARTAGER AUX JOUEURS</div><div class="code" id="hostCode"></div>
+<div class="panel" style="text-align:center">
+  <b>📱 Scanner pour rejoindre</b>
+  <div id="qrcode" style="background:white;padding:12px;border-radius:12px;width:max-content;max-width:100%;margin:12px auto;min-height:180px;display:grid;place-items:center"></div>
+  <div class="muted">Les joueurs scannent ce QR code pour ouvrir directement la page de cette partie.</div>
+</div>
+<div class="panel"><div class="muted">TEMPS CUMULÉ (visible uniquement ici)</div><div class="timer" id="timer">0.00 s</div><div class="status" id="hostStatus">En attente des joueurs…</div></div>
+<div class="panel"><b>Joueurs</b><div class="players" id="hostPlayers"></div></div>
+<button id="start" class="green">Lancer la partie</button>
+<button id="next" class="secondary hidden">Manche suivante</button>
+<button id="reset" class="secondary">Réinitialiser la partie</button>
+</section>
+
+<section id="player" class="hidden">
+<div class="muted">PARTIE <b id="playerCode"></b></div>
+<h2 id="hello">Bienvenue !</h2>
+<div class="panel"><div class="status" id="playerStatus">En attente du maître du jeu…</div></div>
+<button id="buzzButton" disabled>BUZZ !</button>
+<p class="muted" style="text-align:center">Aucun chronomètre n'est affiché sur cet écran.</p>
+</section>
+</main>
+<script src="/socket.io/socket.io.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script>
+const socket=io();
+let role=null, myId=null, lastState=null;
+const $=id=>document.getElementById(id);
+function show(id){["home","host","player"].forEach(x=>$(x).classList.toggle("hidden",x!==id))}
+function err(t){$("homeError").textContent=t}
+function renderQr(code){
+  const box=$("qrcode");
+  box.innerHTML="";
+  const joinUrl=location.origin+location.pathname+"?room="+encodeURIComponent(code);
+  if(window.QRCode){
+    new QRCode(box,{text:joinUrl,width:180,height:180,colorDark:"#111111",colorLight:"#ffffff",correctLevel:QRCode.CorrectLevel.M});
+  }else{
+    const link=document.createElement("a");
+    link.href=joinUrl; link.textContent="Ouvrir le lien de la partie";
+    link.style.color="#1b55cc"; box.appendChild(link);
+  }
+}
+const roomFromUrl=new URLSearchParams(location.search).get("room");
+if(roomFromUrl){$("roomCode").value=roomFromUrl.toUpperCase();$("playerName").focus();}
+$("create").onclick=()=>socket.emit("createRoom",{name:$("hostName").value,limit:$("limit").value},r=>{if(!r.ok)return err("Impossible de créer la partie.");role="host";show("host");$("hostCode").textContent=r.code;renderQr(r.code);});
+$("join").onclick=()=>socket.emit("joinRoom",{code:$("roomCode").value.trim(),name:$("playerName").value},r=>{if(!r.ok)return err(r.error);role="player";show("player");$("playerCode").textContent=$("roomCode").value.toUpperCase();$("hello").textContent="Salut "+$("playerName").value+" !";});
+$("start").onclick=()=>socket.emit("startGame");
+$("next").onclick=()=>socket.emit("nextRound");
+$("reset").onclick=()=>socket.emit("resetGame");
+$("buzzButton").onclick=()=>socket.emit("buzz");
+function renderPlayers(el,players,currentId){el.innerHTML="";players.forEach(p=>{const d=document.createElement("div");d.className="player"+(!p.alive?" dead":"");d.textContent=p.name+(p.id===currentId?"  •  À TOI":"")+(p.connected?"":"  •  déconnecté");el.appendChild(d);});}
+socket.on("state",s=>{lastState=s;if(role==="player"){const me=s.players.find(p=>p.id===socket.id);const active=s.currentPlayerId===socket.id&&s.status==="playing";$("buzzButton").disabled=!active||!me||!me.alive;$("playerStatus").textContent=active?"C'EST TON TOUR ! Appuie quand tu veux.":s.status==="lobby"?"En attente du maître du jeu…":s.status==="eliminated"?"Un joueur a dépassé le temps limite.":s.status==="finished"?"Partie terminée !":s.status==="between"?"Tour terminé. Prochain joueur…":s.players.find(p=>p.id===s.currentPlayerId)?.name+" joue…";}});
+socket.on("hostState",s=>{
+if($("hostCode").textContent!==s.code){$("hostCode").textContent=s.code;renderQr(s.code);}
+$("timer").textContent=(s.liveTotalMs/1000).toFixed(2)+" s";
+renderPlayers($("hostPlayers"),s.players,s.currentPlayerId);
+$("start").classList.toggle("hidden",s.status!=="lobby");
+$("start").disabled=!s.players.length;
+$("next").classList.toggle("hidden",!["eliminated","finished"].includes(s.status));
+$("hostStatus").textContent=s.status==="lobby"?"En attente des joueurs…":s.status==="playing"?"Au tour de : "+(s.players.find(p=>p.id===s.currentPlayerId)?.name||"—"):s.status==="eliminated"?"DÉPASSEMENT : joueur éliminé !":s.status==="finished"?"Partie terminée.": "Changement de joueur…";
+});
+socket.on("connect",()=>{myId=socket.id;});
+</script></body></html>
